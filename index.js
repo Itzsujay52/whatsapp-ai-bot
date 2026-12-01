@@ -6,9 +6,19 @@ const {
   DisconnectReason
 } = require("@whiskeysockets/baileys");
 const pino = require("pino");
+const http = require("http");
 
 const groq = new Groq({
   apiKey: process.env.GROQ_API_KEY
+});
+
+const PORT = process.env.PORT || 3000;
+
+http.createServer((req, res) => {
+  res.writeHead(200, { "Content-Type": "text/plain" });
+  res.end("Baban AI is running!");
+}).listen(PORT, "0.0.0.0", () => {
+  console.log("Baban AI server running on port " + PORT);
 });
 
 async function startBot() {
@@ -18,16 +28,30 @@ async function startBot() {
   const sock = makeWASocket({
     auth: state,
     logger: pino({ level: "silent" }),
-    printQRInTerminal: true
+    browser: ["Baban AI", "Chrome", "1.0.0"]
   });
 
   sock.ev.on("creds.update", saveCreds);
 
-  sock.ev.on("connection.update", async (update) => {
-    const { connection, lastDisconnect, qr } = update;
+  if (!state.creds.registered) {
+    const phoneNumber = process.env.PHONE_NUMBER?.replace(/\D/g, "");
 
-    if (qr) {
-      console.log("WhatsApp QR Code:", qr);
+    if (!phoneNumber) {
+      console.log("PHONE_NUMBER variable is missing.");
+      return;
+    }
+
+    try {
+      const code = await sock.requestPairingCode(phoneNumber);
+      console.log("WHATSAPP PAIRING CODE:", code);
+    } catch (error) {
+      console.error("Pairing error:", error.message);
+    }
+  }
+
+  sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
+    if (connection === "open") {
+      console.log("Baban AI WhatsApp Connected!");
     }
 
     if (connection === "close") {
@@ -35,14 +59,11 @@ async function startBot() {
         lastDisconnect?.error?.output?.statusCode;
 
       if (statusCode !== DisconnectReason.loggedOut) {
-        startBot();
+        console.log("Connection closed. Restarting...");
+        setTimeout(() => startBot().catch(console.error), 5000);
       } else {
         console.log("WhatsApp logged out. Reconnect required.");
       }
-    }
-
-    if (connection === "open") {
-      console.log("Baban AI WhatsApp Connected!");
     }
   });
 
@@ -89,15 +110,3 @@ async function startBot() {
 }
 
 startBot().catch(console.error);
-const http = require("http");
-
-const PORT = process.env.PORT || 3000;
-
-http.createServer((req, res) => {
-  res.writeHead(200, {
-    "Content-Type": "text/plain"
-  });
-  res.end("Baban AI is running!");
-}).listen(PORT, "0.0.0.0", () => {
-  console.log("Server running on port " + PORT);
-});
