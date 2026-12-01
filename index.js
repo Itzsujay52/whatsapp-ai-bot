@@ -3,6 +3,7 @@ const Groq = require("groq-sdk");
 const {
   default: makeWASocket,
   useMultiFileAuthState,
+  fetchLatestWaWebVersion,
   DisconnectReason
 } = require("@whiskeysockets/baileys");
 const pino = require("pino");
@@ -32,7 +33,19 @@ async function startBot() {
   const { state, saveCreds } =
     await useMultiFileAuthState("auth_info");
 
+  console.log("Checking WhatsApp Web version...");
+
+  const result = await fetchLatestWaWebVersion();
+
+  if (!result.isLatest) {
+    console.error("Could not fetch current WhatsApp version:", result.error);
+    return;
+  }
+
+  console.log("WhatsApp Web version:", result.version.join("."));
+
   const sock = makeWASocket({
+    version: result.version,
     auth: state,
     logger: pino({ level: "info" }),
     browser: ["Baban AI", "Chrome", "1.0.0"],
@@ -71,7 +84,6 @@ async function startBot() {
 
       } catch (error) {
         console.error("Pairing error:", error.message);
-        console.error(error.stack);
       }
     }
 
@@ -85,18 +97,14 @@ async function startBot() {
 
       const error = lastDisconnect?.error;
 
-      console.error("WhatsApp Disconnect Details:", error);
-      console.error(
-        "Disconnect Status:",
-        error?.output?.statusCode
-      );
+      console.error("Disconnect details:", error);
 
       if (
         error?.output?.statusCode === DisconnectReason.loggedOut
       ) {
         console.log("WhatsApp logged out. Reconnect required.");
       } else {
-        console.log("Retrying connection in 10 seconds...");
+        console.log("Retrying in 10 seconds...");
 
         setTimeout(() => {
           reconnecting = false;
@@ -128,8 +136,7 @@ async function startBot() {
           messages: [
             {
               role: "system",
-              content:
-                "তোমার নাম Baban AI। তুমি বন্ধুসুলভভাবে বাংলায় উত্তর দেবে।"
+              content: "তোমার নাম Baban AI। তুমি বন্ধুসুলভভাবে বাংলায় উত্তর দেবে।"
             },
             {
               role: "user",
@@ -142,9 +149,7 @@ async function startBot() {
           response.choices[0].message.content ||
           "দুঃখিত, উত্তর তৈরি করতে পারলাম না।";
 
-        await sock.sendMessage(jid, {
-          text: answer
-        });
+        await sock.sendMessage(jid, { text: answer });
 
       } catch (error) {
         console.error("AI Error:", error.message);
