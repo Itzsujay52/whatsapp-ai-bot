@@ -26,20 +26,21 @@ http.createServer((req, res) => {
 const delay = ms =>
   new Promise(resolve => setTimeout(resolve, ms));
 
+let reconnecting = false;
+
 async function startBot() {
   const { state, saveCreds } =
     await useMultiFileAuthState("auth_info");
 
   const sock = makeWASocket({
     auth: state,
-    logger: pino({ level: "silent" }),
+    logger: pino({ level: "info" }),
     browser: ["Baban AI", "Chrome", "1.0.0"],
     markOnlineOnConnect: false,
     syncFullHistory: false
   });
 
   let pairingRequested = false;
-  let reconnectScheduled = false;
 
   sock.ev.on("creds.update", saveCreds);
 
@@ -52,7 +53,6 @@ async function startBot() {
       !pairingRequested
     ) {
       pairingRequested = true;
-
       await delay(5000);
 
       try {
@@ -70,26 +70,36 @@ async function startBot() {
         console.log("WHATSAPP PAIRING CODE:", code);
 
       } catch (error) {
-        pairingRequested = false;
         console.error("Pairing error:", error.message);
+        console.error(error.stack);
       }
     }
 
     if (connection === "open") {
       console.log("Baban AI WhatsApp Connected!");
+      reconnecting = false;
     }
 
-    if (connection === "close" && !reconnectScheduled) {
-      reconnectScheduled = true;
+    if (connection === "close" && !reconnecting) {
+      reconnecting = true;
 
-      const statusCode =
-        lastDisconnect?.error?.output?.statusCode;
+      const error = lastDisconnect?.error;
 
-      if (statusCode === DisconnectReason.loggedOut) {
+      console.error("WhatsApp Disconnect Details:", error);
+      console.error(
+        "Disconnect Status:",
+        error?.output?.statusCode
+      );
+
+      if (
+        error?.output?.statusCode === DisconnectReason.loggedOut
+      ) {
         console.log("WhatsApp logged out. Reconnect required.");
       } else {
-        console.log("Connection closed. Retrying in 10 seconds...");
+        console.log("Retrying connection in 10 seconds...");
+
         setTimeout(() => {
+          reconnecting = false;
           startBot().catch(console.error);
         }, 10000);
       }
