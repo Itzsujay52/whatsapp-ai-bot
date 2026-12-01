@@ -1,3 +1,4 @@
+
 const Groq = require("groq-sdk");
 
 const groq = new Groq({
@@ -6,10 +7,8 @@ const groq = new Groq({
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const API = `https://api.telegram.org/bot${TOKEN}`;
-
 let offset = 0;
 
-// প্রতিটি চ্যাটের আলাদা Memory
 const memories = new Map();
 
 async function sendMessage(chatId, text) {
@@ -18,20 +17,61 @@ async function sendMessage(chatId, text) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       chat_id: chatId,
-      text: text.slice(0, 4000)
+      text: String(text).slice(0, 4000)
     })
   });
 }
 
+async function getVoiceText(fileId) {
+  const response = await fetch(
+    `${API}/getFile?file_id=${fileId}`
+  );
+  const data = await response.json();
+
+  if (!data.ok) throw new Error("Telegram file error");
+
+  const fileUrl =
+    `https://api.telegram.org/file/bot${TOKEN}/${data.result.file_path}`;
+
+  const audioResponse = await fetch(fileUrl);
+  if (!audioResponse.ok) throw new Error("Audio download failed");
+
+  const audioBuffer = await audioResponse.arrayBuffer();
+
+  const form = new FormData();
+  form.append(
+    "file",
+    new Blob([audioBuffer], { type: "audio/ogg" }),
+    "voice.ogg"
+  );
+  form.append("model", "whisper-large-v3-turbo");
+  form.append("language", "bn");
+
+  const result = await fetch(
+    "https://api.groq.com/openai/v1/audio/transcriptions",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.GROQ_API_KEY}`
+      },
+      body: form
+    }
+  );
+
+  if (!result.ok) throw new Error("Voice transcription failed");
+
+  const transcription = await result.json();
+  return transcription.text;
+}
+
 async function startBot() {
-  console.log("Baban AI with Chat Memory Started!");
+  console.log("Baban AI Voice Support Started!");
 
   while (true) {
     try {
       const response = await fetch(
         `${API}/getUpdates?timeout=30&offset=${offset}`
       );
-
       const data = await response.json();
 
       if (!data.ok) {
@@ -43,32 +83,46 @@ async function startBot() {
         offset = update.update_id + 1;
 
         const msg = update.message;
-        if (!msg || !msg.text) continue;
+        if (!msg) continue;
 
         const chatId = msg.chat.id;
-        const text = msg.text.trim();
 
-        if (text === "/start") {
+        if (msg.text === "/start") {
           await sendMessage(
             chatId,
-            "হ্যালো! 🤖 আমি Baban AI।\nএখন থেকে আমাদের আগের কথার প্রসঙ্গও মনে রাখতে পারব।"
+            "হ্যালো! 🤖 আমি Baban AI।\nআমাকে লেখা বা Voice Message পাঠাতে পারো!"
           );
           continue;
         }
 
-        if (text === "/clear") {
+        if (msg.text === "/clear") {
           memories.delete(chatId);
-          await sendMessage(chatId, "তোমার এই চ্যাটের Memory পরিষ্কার করা হয়েছে।");
+          await sendMessage(chatId, "এই চ্যাটের Memory পরিষ্কার করা হয়েছে।");
           continue;
         }
 
-        if (text === "/help") {
+        if (msg.text === "/help") {
           await sendMessage(
             chatId,
-            "আমাকে যেকোনো প্রশ্ন করতে পারো।\n\n/clear - আগের কথার Memory পরিষ্কার করবে।\n/help - সাহায্য"
+            "লেখা বা Voice Message পাঠাও।\n/clear - Memory পরিষ্কার করবে।"
           );
           continue;
         }
+
+        let userText = msg.text || "";
+
+        if (msg.voice) {
+          await sendMessage(chatId, "🎧 তোমার Voice Message শুনছি...");
+          try {
+            userText = await getVoiceText(msg.voice.file_id);
+          } catch (error) {
+            console.error("Voice Error:", error.message);
+            await sendMessage(chatId, "Voice বুঝতে সমস্যা হয়েছে। আবার পাঠাও।");
+            continue;
+          }
+        }
+
+        if (!userText.trim()) continue;
 
         if (!memories.has(chatId)) {
           memories.set(chatId, []);
@@ -82,13 +136,10 @@ async function startBot() {
             messages: [
               {
                 role: "system",
-                content: "তোমার নাম Baban AI। তুমি বন্ধুত্বপূর্ণ, সহায়ক AI। সহজ ও সুন্দর বাংলায় উত্তর দেবে। আগের কথার প্রসঙ্গ মনে রেখে উত্তর দেবে।"
+                content: "তোমার নাম Baban AI। তুমি বন্ধুত্বপূর্ণ ও সহায়ক AI। সহজ সুন্দর বাংলায় উত্তর দেবে। আগের কথার প্রসঙ্গ মনে রাখবে।"
               },
               ...history,
-              {
-                role: "user",
-                content: text
-              }
+              { role: "user", content: userText }
             ]
           });
 
@@ -97,11 +148,10 @@ async function startBot() {
             "দুঃখিত, উত্তর দিতে পারলাম না।";
 
           history.push(
-            { role: "user", content: text },
+            { role: "user", content: userText },
             { role: "assistant", content: answer }
           );
 
-          // সর্বশেষ ১০টি মেসেজ রাখা হবে
           if (history.length > 10) {
             history.splice(0, history.length - 10);
           }
