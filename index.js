@@ -9,6 +9,9 @@ const API = `https://api.telegram.org/bot${TOKEN}`;
 
 let offset = 0;
 
+// প্রতিটি চ্যাটের আলাদা Memory
+const memories = new Map();
+
 async function sendMessage(chatId, text) {
   await fetch(`${API}/sendMessage`, {
     method: "POST",
@@ -21,7 +24,7 @@ async function sendMessage(chatId, text) {
 }
 
 async function startBot() {
-  console.log("Baban AI Telegram Bot Started!");
+  console.log("Baban AI with Chat Memory Started!");
 
   while (true) {
     try {
@@ -43,15 +46,35 @@ async function startBot() {
         if (!msg || !msg.text) continue;
 
         const chatId = msg.chat.id;
-        const text = msg.text;
+        const text = msg.text.trim();
 
         if (text === "/start") {
           await sendMessage(
             chatId,
-            "হ্যালো! আমি Baban AI 🤖\nআমাকে যেকোনো প্রশ্ন করতে পারো।"
+            "হ্যালো! 🤖 আমি Baban AI।\nএখন থেকে আমাদের আগের কথার প্রসঙ্গও মনে রাখতে পারব।"
           );
           continue;
         }
+
+        if (text === "/clear") {
+          memories.delete(chatId);
+          await sendMessage(chatId, "তোমার এই চ্যাটের Memory পরিষ্কার করা হয়েছে।");
+          continue;
+        }
+
+        if (text === "/help") {
+          await sendMessage(
+            chatId,
+            "আমাকে যেকোনো প্রশ্ন করতে পারো।\n\n/clear - আগের কথার Memory পরিষ্কার করবে।\n/help - সাহায্য"
+          );
+          continue;
+        }
+
+        if (!memories.has(chatId)) {
+          memories.set(chatId, []);
+        }
+
+        const history = memories.get(chatId);
 
         try {
           const result = await groq.chat.completions.create({
@@ -59,8 +82,9 @@ async function startBot() {
             messages: [
               {
                 role: "system",
-                content: "তোমার নাম Baban AI। তুমি বন্ধুত্বপূর্ণ, সহায়ক AI। সহজ ও সুন্দর বাংলায় উত্তর দেবে।"
+                content: "তোমার নাম Baban AI। তুমি বন্ধুত্বপূর্ণ, সহায়ক AI। সহজ ও সুন্দর বাংলায় উত্তর দেবে। আগের কথার প্রসঙ্গ মনে রেখে উত্তর দেবে।"
               },
+              ...history,
               {
                 role: "user",
                 content: text
@@ -71,6 +95,16 @@ async function startBot() {
           const answer =
             result.choices[0].message.content ||
             "দুঃখিত, উত্তর দিতে পারলাম না।";
+
+          history.push(
+            { role: "user", content: text },
+            { role: "assistant", content: answer }
+          );
+
+          // সর্বশেষ ১০টি মেসেজ রাখা হবে
+          if (history.length > 10) {
+            history.splice(0, history.length - 10);
+          }
 
           await sendMessage(chatId, answer);
 
@@ -86,8 +120,8 @@ async function startBot() {
   }
 }
 
-if (!TOKEN) {
-  console.error("TELEGRAM_BOT_TOKEN missing!");
+if (!TOKEN || !process.env.GROQ_API_KEY) {
+  console.error("Required environment variable missing!");
   process.exit(1);
 }
 
