@@ -1,0 +1,12 @@
+{
+  "name": "baban-ai",
+  "version": "1.0.0",
+  "description": "Baban AI chatbot",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "openai": "^4.0.0"
+  }
+}
