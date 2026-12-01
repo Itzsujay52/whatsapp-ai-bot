@@ -15,11 +15,16 @@ const groq = new Groq({
 const PORT = process.env.PORT || 3000;
 
 http.createServer((req, res) => {
-  res.writeHead(200, { "Content-Type": "text/plain" });
+  res.writeHead(200, {
+    "Content-Type": "text/plain"
+  });
   res.end("Baban AI is running!");
 }).listen(PORT, "0.0.0.0", () => {
   console.log("Baban AI server running on port " + PORT);
 });
+
+const delay = ms =>
+  new Promise(resolve => setTimeout(resolve, ms));
 
 async function startBot() {
   const { state, saveCreds } =
@@ -28,41 +33,65 @@ async function startBot() {
   const sock = makeWASocket({
     auth: state,
     logger: pino({ level: "silent" }),
-    browser: ["Baban AI", "Chrome", "1.0.0"]
+    browser: ["Baban AI", "Chrome", "1.0.0"],
+    markOnlineOnConnect: false,
+    syncFullHistory: false
   });
+
+  let pairingRequested = false;
+  let reconnectScheduled = false;
 
   sock.ev.on("creds.update", saveCreds);
 
-  if (!state.creds.registered) {
-    const phoneNumber = process.env.PHONE_NUMBER?.replace(/\D/g, "");
+  sock.ev.on("connection.update", async update => {
+    const { connection, lastDisconnect } = update;
 
-    if (!phoneNumber) {
-      console.log("PHONE_NUMBER variable is missing.");
-      return;
+    if (
+      connection === "connecting" &&
+      !state.creds.registered &&
+      !pairingRequested
+    ) {
+      pairingRequested = true;
+
+      await delay(5000);
+
+      try {
+        const phoneNumber =
+          process.env.PHONE_NUMBER?.replace(/\D/g, "");
+
+        if (!phoneNumber) {
+          console.log("PHONE_NUMBER variable missing!");
+          return;
+        }
+
+        const code =
+          await sock.requestPairingCode(phoneNumber);
+
+        console.log("WHATSAPP PAIRING CODE:", code);
+
+      } catch (error) {
+        pairingRequested = false;
+        console.error("Pairing error:", error.message);
+      }
     }
 
-    try {
-      const code = await sock.requestPairingCode(phoneNumber);
-      console.log("WHATSAPP PAIRING CODE:", code);
-    } catch (error) {
-      console.error("Pairing error:", error.message);
-    }
-  }
-
-  sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
     if (connection === "open") {
       console.log("Baban AI WhatsApp Connected!");
     }
 
-    if (connection === "close") {
+    if (connection === "close" && !reconnectScheduled) {
+      reconnectScheduled = true;
+
       const statusCode =
         lastDisconnect?.error?.output?.statusCode;
 
-      if (statusCode !== DisconnectReason.loggedOut) {
-        console.log("Connection closed. Restarting...");
-        setTimeout(() => startBot().catch(console.error), 5000);
-      } else {
+      if (statusCode === DisconnectReason.loggedOut) {
         console.log("WhatsApp logged out. Reconnect required.");
+      } else {
+        console.log("Connection closed. Retrying in 10 seconds...");
+        setTimeout(() => {
+          startBot().catch(console.error);
+        }, 10000);
       }
     }
   });
@@ -74,6 +103,7 @@ async function startBot() {
       if (!msg.message || msg.key.fromMe) continue;
 
       const jid = msg.key.remoteJid;
+
       if (!jid || jid.endsWith("@g.us")) continue;
 
       const text =
@@ -88,9 +118,13 @@ async function startBot() {
           messages: [
             {
               role: "system",
-              content: "তোমার নাম Baban AI। তুমি বন্ধুসুলভভাবে বাংলায় উত্তর দেবে।"
+              content:
+                "তোমার নাম Baban AI। তুমি বন্ধুসুলভভাবে বাংলায় উত্তর দেবে।"
             },
-            { role: "user", content: text }
+            {
+              role: "user",
+              content: text
+            }
           ]
         });
 
@@ -98,9 +132,13 @@ async function startBot() {
           response.choices[0].message.content ||
           "দুঃখিত, উত্তর তৈরি করতে পারলাম না।";
 
-        await sock.sendMessage(jid, { text: answer });
+        await sock.sendMessage(jid, {
+          text: answer
+        });
+
       } catch (error) {
         console.error("AI Error:", error.message);
+
         await sock.sendMessage(jid, {
           text: "দুঃখিত, একটু সমস্যা হচ্ছে। পরে চেষ্টা করো।"
         });
