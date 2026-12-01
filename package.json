@@ -1,14 +1,14 @@
-
-
 {
   "name": "baban-ai",
   "version": "1.0.0",
-  "description": "Baban AI chatbot",
+  "description": "Baban AI WhatsApp chatbot",
   "main": "index.js",
   "scripts": {
     "start": "node index.js"
   },
   "dependencies": {
-    "groq-sdk": "^0.9.0"
+    "groq-sdk": "^0.9.0",
+    "@whiskeysockets/baileys": "^6.7.18",
+    "pino": "^9.0.0"
   }
 }
